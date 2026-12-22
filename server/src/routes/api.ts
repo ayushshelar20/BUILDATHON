@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getAiProviderStatus, parseDisruptionMessage } from '../ai/disruptionParser.js';
-import { getDbPath, resetAndSeedDatabase } from '../db/index.js';
+import { getDb, getDbPath, resetAndSeedDatabase } from '../db/index.js';
 import { getSupabaseStatus } from '../db/supabase.js';
 import {
   commitRecoveryTransaction,
@@ -30,12 +30,26 @@ import {
   type ApprovedChangePayload,
 } from '../db/repository.js';
 import {
+  authenticateUser,
+  createFacultyAnnouncement,
+  createStudentRequest,
+  deleteSession,
+  listStudentRequests,
+  reviewStudentRequest,
+} from '../db/authRepository.js';
+import {
   listAttendance,
   listMessages,
   createMessage,
   updateAttendanceStatus,
   updateMessageStatus,
 } from '../db/workspaceRepository.js';
+import {
+  extractBearerToken,
+  requireAuth,
+  requireRole,
+  type AuthedRequest,
+} from '../middleware/auth.js';
 import { buildStudentNotice } from '../engine/notices.js';
 import { buildRecoveryPlan } from '../engine/scheduler.js';
 import {
@@ -53,7 +67,7 @@ const timeWindowSchema = z.object({
   reason: z.string().optional(),
 });
 
-// Health & meta
+// Health & meta (public)
 apiRouter.get('/health', (_req, res) => {
   res.json({
     ok: true,
@@ -64,6 +78,145 @@ apiRouter.get('/health', (_req, res) => {
       sqlitePath: getDbPath(),
     },
   });
+});
+
+// Authentication (public login)
+apiRouter.post('/auth/login', (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+    password: z.string().min(1),
+    role: z.enum(['faculty', 'student']).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a valid email and password.' });
+    return;
+  }
+  const result = authenticateUser(parsed.data.email, parsed.data.password, parsed.data.role);
+  if ('error' in result) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+// All routes below require a valid authenticated session token
+apiRouter.use(requireAuth);
+
+apiRouter.get('/auth/me', (req: AuthedRequest, res) => {
+  res.json({ user: req.user });
+});
+
+apiRouter.post('/auth/logout', (req: AuthedRequest, res) => {
+  const token = extractBearerToken(req);
+  deleteSession(token);
+  res.json({ ok: true });
+});
+
+// Student Requests (accessible to both roles; scoped by role)
+apiRouter.get('/requests', (req: AuthedRequest, res) => {
+  res.json(listStudentRequests(req.user));
+});
+
+apiRouter.post('/requests', (req: AuthedRequest, res) => {
+  const schema = z.object({
+    className: z.string().min(1).optional(),
+    subject: z.string().min(1),
+    currentSlot: z.string().min(1),
+    requestedChange: z.string().min(3),
+    reason: z.string().min(3),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please fill in all request fields.' });
+    return;
+  }
+  const user = req.user!;
+  const created = createStudentRequest({
+    studentId: user.id,
+    studentName: user.name,
+    rollNo: user.rollNo || '',
+    className: user.className || parsed.data.className || 'SY-A',
+    subject: parsed.data.subject.trim(),
+    currentSlot: parsed.data.currentSlot.trim(),
+    requestedChange: parsed.data.requestedChange.trim(),
+    reason: parsed.data.reason.trim(),
+  });
+  res.status(201).json(created);
+});
+
+// Strict RBAC guard: students are read-only on all resources below (only Faculty can mutate!)
+const STUDENT_ALLOWED_GET_PATHS = new Set([
+  '/timetable',
+  '/notifications',
+  '/messages',
+  '/classes',
+  '/subjects',
+  '/teachers',
+  '/rooms',
+]);
+
+apiRouter.use((req: AuthedRequest, res, next) => {
+  if (req.user?.role === 'faculty') {
+    next();
+    return;
+  }
+  if (req.method === 'GET' && STUDENT_ALLOWED_GET_PATHS.has(req.path)) {
+    next();
+    return;
+  }
+  res.status(403).json({
+    error: 'Forbidden: Student accounts have read-only access and cannot modify timetable or faculty records.',
+  });
+});
+
+// Faculty review of student timetable change requests
+apiRouter.patch('/requests/:id', requireRole('faculty'), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    status: z.enum(['Approved', 'Rejected']),
+    facultyNote: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid review payload.' });
+    return;
+  }
+  const updated = reviewStudentRequest(String(req.params.id), {
+    status: parsed.data.status,
+    facultyNote: parsed.data.facultyNote,
+    reviewedBy: req.user!.name,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Request not found.' });
+    return;
+  }
+  res.json(updated);
+});
+
+// Faculty direct announcement sender (persisted as sent notification visible to students)
+apiRouter.post('/notifications', requireRole('faculty'), (req, res) => {
+  const schema = z.object({
+    targetClass: z.string().min(1),
+    subjectName: z.string().min(1),
+    title: z.string().min(2),
+    message: z.string().min(3),
+    date: z.string().optional(),
+    timeRange: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please complete title, class, subject, and message.' });
+    return;
+  }
+  const created = createFacultyAnnouncement({
+    targetClass: parsed.data.targetClass.trim(),
+    subjectName: parsed.data.subjectName.trim(),
+    title: parsed.data.title.trim(),
+    message: parsed.data.message.trim(),
+    date: parsed.data.date || getActiveDateMeta().date,
+    timeRange: parsed.data.timeRange || 'Notice',
+  });
+  res.status(201).json(created);
 });
 
 // Dashboard summary
@@ -124,6 +277,117 @@ apiRouter.patch('/timetable/:id/status', (req, res) => {
   }
   updateTimetableEntryStatus(req.params.id, parsed.data.status);
   res.json({ ok: true });
+});
+
+// Direct faculty timetable edit (validates clashes before saving!)
+apiRouter.patch('/timetable/:id', requireRole('faculty'), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    teacherId: z.string().min(1),
+    roomId: z.string().min(1),
+    startTime: z.string().regex(/^\d{2}:\d{2}$/),
+    endTime: z.string().regex(/^\d{2}:\d{2}$/),
+    reason: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid timetable update payload.' });
+    return;
+  }
+  if (parsed.data.startTime >= parsed.data.endTime) {
+    res.status(400).json({ error: 'End time must be after start time.' });
+    return;
+  }
+  const entries = listTimetableEntries();
+  const existing = entries.find((e) => e.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Timetable entry not found.' });
+    return;
+  }
+  const teachers = listTeachers();
+  const rooms = listRooms();
+  const teachersMap = new Map(teachers.map((t) => [t.id, t]));
+  const roomsMap = new Map(rooms.map((r) => [r.id, r]));
+
+  const checks = validateSingleAssignment(
+    {
+      timetableId: existing.id,
+      classId: existing.classId,
+      className: existing.className,
+      subjectId: existing.subjectId,
+      subjectName: existing.subjectName,
+      subjectType: existing.subjectType,
+      requiredRoomType: existing.requiredRoomType,
+      requiredEquipment: existing.requiredEquipment,
+      teacherId: parsed.data.teacherId,
+      roomId: parsed.data.roomId,
+      startTime: parsed.data.startTime,
+      endTime: parsed.data.endTime,
+      originalTeacherId:
+        existing.teacherId === parsed.data.teacherId &&
+        existing.startTime === parsed.data.startTime &&
+        existing.endTime === parsed.data.endTime
+          ? existing.teacherId
+          : undefined,
+      originalRoomId:
+        existing.roomId === parsed.data.roomId &&
+        existing.startTime === parsed.data.startTime &&
+        existing.endTime === parsed.data.endTime
+          ? existing.roomId
+          : undefined,
+      originalStartTime: existing.startTime,
+      originalEndTime: existing.endTime,
+    },
+    entries,
+    teachersMap,
+    roomsMap
+  );
+
+  // Block hard clashes (teacher/class/room clash + classroom-for-lab)
+  const hardFails = checks.filter(
+    (c) =>
+      !c.passed &&
+      ['TEACHER_CLASH', 'CLASS_CLASH', 'ROOM_CLASH', 'ROOM_SUITABILITY'].includes(c.rule)
+  );
+  if (hardFails.length > 0) {
+    res.status(422).json({
+      error: `Schedule update rejected: ${hardFails[0].message}`,
+      failedChecks: hardFails,
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(
+      `UPDATE timetable SET
+        teacher_id = ?, room_id = ?, start_time = ?, end_time = ?,
+        status = 'rescheduled',
+        original_teacher_id = COALESCE(original_teacher_id, ?),
+        original_room_id = COALESCE(original_room_id, ?),
+        original_start_time = COALESCE(original_start_time, ?),
+        original_end_time = COALESCE(original_end_time, ?),
+        change_reason = ?,
+        is_modified = 1,
+        version = version + 1,
+        updated_at = ?
+      WHERE id = ?`
+    )
+    .run(
+      parsed.data.teacherId,
+      parsed.data.roomId,
+      parsed.data.startTime,
+      parsed.data.endTime,
+      existing.teacherId,
+      existing.roomId,
+      existing.startTime,
+      existing.endTime,
+      parsed.data.reason?.trim() || `Updated directly by ${req.user!.name}`,
+      now,
+      existing.id
+    );
+
+  const updated = listTimetableEntries().find((e) => e.id === existing.id);
+  res.json({ ok: true, entry: updated });
 });
 
 // Reference entities

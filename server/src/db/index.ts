@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { seedAuthAndRequestsIfEmpty } from './authRepository.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'classrescue.db');
@@ -218,6 +219,43 @@ function initSchema(db: DatabaseSync): void {
       total_classes INTEGER NOT NULL,
       status TEXT NOT NULL DEFAULT 'Present'
     );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('faculty', 'student')),
+      department TEXT NOT NULL DEFAULT 'Computer Engineering',
+      class_name TEXT,
+      roll_no TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('faculty', 'student')),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS student_requests (
+      id TEXT PRIMARY KEY,
+      student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      student_name TEXT NOT NULL,
+      roll_no TEXT NOT NULL DEFAULT '',
+      class_name TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      current_slot TEXT NOT NULL,
+      requested_change TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Approved', 'Rejected')),
+      faculty_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_by TEXT,
+      reviewed_at TEXT
+    );
   `);
 }
 
@@ -227,6 +265,7 @@ function seedIfEmpty(db: DatabaseSync): void {
     seedDataset(db);
   }
   seedWorkspaceIfEmpty(db);
+  seedAuthAndRequestsIfEmpty(db);
 }
 
 export function resetAndSeedDatabase(): void {
@@ -244,9 +283,11 @@ export function resetAndSeedDatabase(): void {
     db.exec('DELETE FROM teachers;');
     db.exec('DELETE FROM messages;');
     db.exec('DELETE FROM attendance;');
+    db.exec('DELETE FROM student_requests;');
     db.exec('PRAGMA foreign_keys = ON;');
     seedDataset(db);
     seedWorkspaceIfEmpty(db);
+    seedAuthAndRequestsIfEmpty(db);
     db.exec('COMMIT;');
   } catch (err) {
     db.exec('ROLLBACK;');

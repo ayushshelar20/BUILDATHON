@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   MessageSquareText,
   CalendarDays,
+  Inbox,
   UserCheck,
   BarChart3,
   Settings,
@@ -20,28 +21,34 @@ import {
   User,
   Sparkles,
 } from 'lucide-react';
-import type { WorkspacePageKey } from '../types/workspace';
+import type { AuthUser, WorkspacePageKey } from '../types/workspace';
 import { Modal } from './Modal';
 
 interface JiraLayoutProps {
+  user: AuthUser;
   activePage: WorkspacePageKey;
   onNavigate: (page: WorkspacePageKey) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   pendingMessagesCount: number;
+  pendingRequestsCount: number;
   lastUpdatedText: string;
   onCreateDisruption: () => void;
+  onLogout: () => void;
   children: ReactNode;
 }
 
 export function JiraLayout({
+  user,
   activePage,
   onNavigate,
   searchQuery,
   onSearchChange,
   pendingMessagesCount,
+  pendingRequestsCount,
   lastUpdatedText,
   onCreateDisruption,
+  onLogout,
   children,
 }: JiraLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -78,6 +85,12 @@ export function JiraLayout({
       badge: pendingMessagesCount > 0 ? pendingMessagesCount : undefined,
     },
     { key: 'schedule', label: 'Class Schedule', icon: CalendarDays },
+    {
+      key: 'requests',
+      label: 'Requests & Notices',
+      icon: Inbox,
+      badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
+    },
     { key: 'attendance', label: 'Attendance', icon: UserCheck },
     { key: 'reports', label: 'Reports', icon: BarChart3 },
     { key: 'settings', label: 'Settings', icon: Settings },
@@ -223,16 +236,23 @@ export function JiraLayout({
               aria-label="User profile menu"
             >
               <div className="h-7.5 w-7.5 rounded-full bg-[#172B4D] text-white text-xs font-semibold flex items-center justify-center">
-                AS
+                {user.avatarInitials}
               </div>
               <ChevronDown className="h-3.5 w-3.5 text-[#626F86]" />
             </button>
 
             {profileOpen && (
-              <div className="absolute right-0 mt-1.5 w-56 rounded-[8px] bg-white border border-[#DFE1E6] shadow-lg overflow-hidden z-50">
+              <div className="absolute right-0 mt-1.5 w-60 rounded-[8px] bg-white border border-[#DFE1E6] shadow-lg overflow-hidden z-50">
                 <div className="px-4 py-3 border-b border-[#DFE1E6]">
-                  <div className="text-[13px] font-semibold text-[#172B4D]">Aarav Sharma</div>
-                  <div className="text-[11px] text-[#626F86]">Timetable Coordinator · CE</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[13px] font-semibold text-[#172B4D] truncate">
+                      {user.name}
+                    </div>
+                    <span className="rounded-full bg-[#E9F2FF] text-[#1868DB] px-2 py-0.5 text-[10px] font-semibold uppercase">
+                      {user.role}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#626F86] truncate mt-0.5">{user.email}</div>
                 </div>
                 <div className="py-1 text-[13px]">
                   <button
@@ -260,11 +280,14 @@ export function JiraLayout({
                   <div className="my-1 border-t border-[#DFE1E6]" />
                   <button
                     type="button"
-                    onClick={() => setProfileOpen(false)}
-                    className="w-full flex items-center gap-2.5 px-4 py-2 text-[#626F86] hover:bg-[#F7F8FA] cursor-pointer"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-2 text-[#CA3521] hover:bg-[#FFEBE6]/60 font-medium cursor-pointer"
                   >
                     <LogOut className="h-4 w-4" />
-                    Close Menu
+                    Sign out
                   </button>
                 </div>
               </div>

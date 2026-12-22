@@ -17,14 +17,38 @@ import type {
 import type {
   AttendanceRecord,
   AttendanceStatus,
+  AuthUser,
   ClassMessage,
   MessageStatus,
+  StudentRequest,
+  UserRole,
 } from '../types/workspace';
 
+const TOKEN_STORAGE_KEY = 'classrescue_auth_token';
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getAuthToken();
   const response = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options?.headers || {}),
     },
     ...options,
@@ -50,6 +74,59 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<HealthInfo>('/api/health'),
+
+  login: (email: string, password: string, role: UserRole) =>
+    request<{ token: string; user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, role }),
+    }),
+  me: () => request<{ user: AuthUser }>('/api/auth/me'),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  requests: () => request<StudentRequest[]>('/api/requests'),
+  createRequest: (payload: {
+    subject: string;
+    currentSlot: string;
+    requestedChange: string;
+    reason: string;
+    className?: string;
+  }) =>
+    request<StudentRequest>('/api/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reviewRequest: (id: string, status: 'Approved' | 'Rejected', facultyNote: string) =>
+    request<StudentRequest>(`/api/requests/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, facultyNote }),
+    }),
+
+  createAnnouncement: (payload: {
+    targetClass: string;
+    subjectName: string;
+    title: string;
+    message: string;
+    timeRange?: string;
+  }) =>
+    request<StudentNotification>('/api/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateTimetableEntry: (
+    id: string,
+    payload: {
+      teacherId: string;
+      roomId: string;
+      startTime: string;
+      endTime: string;
+      reason?: string;
+    }
+  ) =>
+    request<{ ok: boolean; entry: TimetableEntry }>(`/api/timetable/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   dashboard: () =>
     request<{

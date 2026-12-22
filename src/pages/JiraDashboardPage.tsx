@@ -4,13 +4,16 @@ import {
   AlertTriangle,
   Clock,
   CheckCircle2,
+  XCircle,
   Sparkles,
   ArrowRight,
   Calendar,
   ArrowUpDown,
   ChevronRight,
+  Inbox,
 } from 'lucide-react';
-import type { AiInsight, ClassMessage, WorkspacePageKey } from '../types/workspace';
+import { api } from '../api/client';
+import type { AiInsight, ClassMessage, StudentRequest, WorkspacePageKey } from '../types/workspace';
 import {
   CategoryBadge,
   MessageStatusBadge,
@@ -21,11 +24,14 @@ import { formatDateReadable, formatRelativeTime } from '../utils/format';
 interface JiraDashboardPageProps {
   messages: ClassMessage[];
   insights: AiInsight[];
+  requests: StudentRequest[];
   activeDate: string;
   classesAffectedCount: number;
   searchQuery: string;
   onNavigate: (page: WorkspacePageKey) => void;
   onOpenMessage: (msg: ClassMessage) => void;
+  onRefresh: () => Promise<void>;
+  onToast: (type: 'success' | 'error' | 'warning' | 'info', title: string, description?: string) => void;
 }
 
 type SortKey = 'timestamp' | 'priority' | 'category';
@@ -35,16 +41,41 @@ const PRIORITY_RANK = { High: 3, Medium: 2, Low: 1 };
 export function JiraDashboardPage({
   messages,
   insights,
+  requests,
   activeDate,
   classesAffectedCount,
   searchQuery,
   onNavigate,
   onOpenMessage,
+  onRefresh,
+  onToast,
 }: JiraDashboardPageProps) {
   const [sortKey, setSortKey] = useState<SortKey>('timestamp');
   const [sortAsc, setSortAsc] = useState(false);
+  const [busyReqId, setBusyReqId] = useState<string | null>(null);
+  const [reqNotes, setReqNotes] = useState<Record<string, string>>({});
 
-  const pendingCount = messages.filter((m) => m.status === 'Pending' || m.status === 'In Review').length;
+  const handleReviewRequest = async (id: string, status: 'Approved' | 'Rejected') => {
+    setBusyReqId(id);
+    try {
+      await api.reviewRequest(id, status, reqNotes[id] || '');
+      await onRefresh();
+      onToast(
+        'success',
+        status === 'Approved' ? 'Request Accepted' : 'Request Rejected',
+        'Updated status is now visible in the Student Portal.'
+      );
+    } catch (err) {
+      onToast('error', 'Unable to update request', err instanceof Error ? err.message : undefined);
+    } finally {
+      setBusyReqId(null);
+    }
+  };
+
+  const pendingRequests = requests.filter((r) => r.status === 'Pending');
+  const pendingCount =
+    messages.filter((m) => m.status === 'Pending' || m.status === 'In Review').length +
+    pendingRequests.length;
   const resolvedCount = messages.filter((m) => m.status === 'Resolved').length;
   const highPriorityCount = messages.filter((m) => m.priority === 'High' && m.status !== 'Resolved').length;
 
@@ -169,6 +200,129 @@ export function JiraDashboardPage({
           );
         })}
       </div>
+
+      {/* Student Change Requests Card (Live from Student Portal) */}
+      <section className="jira-card overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[#DFE1E6] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Inbox className="h-4.5 w-4.5 text-[#1868DB]" />
+            <div>
+              <h2 className="text-[15px] font-semibold text-[#172B4D]">
+                Student Change Requests
+              </h2>
+              <p className="text-[12px] text-[#626F86]">
+                Requests submitted by students appear here immediately for Accept / Reject action.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-[#FFF7D6] border border-[#F5CD47] px-2.5 py-0.5 text-[11px] font-semibold text-[#7F5F01] tabular-nums">
+              {pendingRequests.length} Pending
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('requests')}
+              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1868DB] hover:text-[#0052CC] cursor-pointer"
+            >
+              Manage all
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {requests.length === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-[#626F86]">
+            No student timetable change requests yet.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#DFE1E6]">
+            {requests.slice(0, 5).map((req) => (
+              <div
+                key={req.id}
+                className={`px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                  req.status === 'Pending'
+                    ? 'bg-[#FFFDF5] border-l-[3px] border-l-[#E2B203]'
+                    : 'bg-white border-l-[3px] border-l-transparent'
+                }`}
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-[#E9F2FF] text-[#1868DB] px-2 py-0.5 text-[11px] font-semibold">
+                      {req.className}
+                    </span>
+                    <span className="text-[13px] font-semibold text-[#172B4D]">
+                      {req.studentName}
+                    </span>
+                    <span className="text-[11.5px] text-[#626F86] tabular-nums">
+                      ({req.rollNo}) · {req.subject} · {req.currentSlot}
+                    </span>
+                    <span className="text-[11px] text-[#8590A2]">
+                      {formatRelativeTime(req.createdAt)}
+                    </span>
+                  </div>
+                  <div className="text-[12.5px] text-[#172B4D]">
+                    <strong className="text-[#1868DB]">Requested:</strong> {req.requestedChange}
+                    <span className="mx-2 text-[#C1C7D0]">|</span>
+                    <span className="text-[#626F86]">{req.reason}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {req.status === 'Pending' ? (
+                    <>
+                      <input
+                        type="text"
+                        value={reqNotes[req.id] || ''}
+                        onChange={(e) =>
+                          setReqNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                        }
+                        placeholder="Optional reply..."
+                        className="h-8 w-44 rounded-[6px] border border-[#DFE1E6] bg-white px-2.5 text-[12px] text-[#172B4D] placeholder:text-[#8590A2] focus:border-[#1868DB] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyReqId === req.id}
+                        onClick={() => handleReviewRequest(req.id, 'Approved')}
+                        className="inline-flex items-center gap-1 rounded-[6px] bg-[#22A06B] hover:bg-[#1F845A] disabled:opacity-60 text-white px-3 py-1.5 text-[12px] font-semibold cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyReqId === req.id}
+                        onClick={() => handleReviewRequest(req.id, 'Rejected')}
+                        className="inline-flex items-center gap-1 rounded-[6px] border border-[#FFBDAD] bg-[#FFEBE6] hover:bg-[#FFD5C8] disabled:opacity-60 text-[#CA3521] px-3 py-1.5 text-[12px] font-semibold cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Reject
+                      </button>
+                    </>
+                  ) : (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        req.status === 'Approved'
+                          ? 'bg-[#DCFFF1] border-[#BAF3DB] text-[#1F845A]'
+                          : 'bg-[#FFEBE6] border-[#FFBDAD] text-[#CA3521]'
+                      }`}
+                    >
+                      {req.status === 'Approved' ? (
+                        <>
+                          <CheckCircle2 className="h-3 w-3" /> Accepted
+                        </>
+                      ) : (
+                        <>
+                          <XCircle className="h-3 w-3" /> Rejected
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Main Content Split: Recent Messages + AI Insights */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">

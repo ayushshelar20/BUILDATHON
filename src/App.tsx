@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { api } from './api/client';
+import { api, getAuthToken, setAuthToken } from './api/client';
 import type {
   Disruption,
   HealthInfo,
   Room,
+  StudentNotification,
   Teacher,
   TimetableChange,
   TimetableEntry,
@@ -13,8 +14,10 @@ import type {
   ActivityEvent,
   AttendanceRecord,
   AttendanceStatus,
+  AuthUser,
   ClassMessage,
   MessageStatus,
+  StudentRequest,
   WorkspacePageKey,
 } from './types/workspace';
 import {
@@ -25,6 +28,9 @@ import {
 } from './data/mockWorkspace';
 import { JiraLayout } from './components/JiraLayout';
 import { ToastContainer, type ToastMessage } from './components/Toast';
+import { LoginPage } from './pages/LoginPage';
+import { StudentPortalPage } from './pages/StudentPortalPage';
+import { FacultyRequestsPage } from './pages/FacultyRequestsPage';
 import { JiraDashboardPage } from './pages/JiraDashboardPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { ClassSchedulePage } from './pages/ClassSchedulePage';
@@ -33,15 +39,18 @@ import { ReportsPage } from './pages/ReportsPage';
 import { JiraSettingsPage } from './pages/JiraSettingsPage';
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [activePage, setActivePage] = useState<WorkspacePageKey>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
 
-  // Communication workspace state (mock-ready for drop-in backend integration)
+  // Communication workspace state
   const [messages, setMessages] = useState<ClassMessage[]>(INITIAL_MESSAGES);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(INITIAL_MESSAGES[0].id);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(INITIAL_ATTENDANCE);
   const [activity, setActivity] = useState<ActivityEvent[]>(INITIAL_ACTIVITY);
+  const [requests, setRequests] = useState<StudentRequest[]>([]);
+  const [notifications, setNotifications] = useState<StudentNotification[]>([]);
   const [schedulePrompt, setSchedulePrompt] = useState('Patil sir is on leave after 11');
   const [lastUpdatedText, setLastUpdatedText] = useState(
     new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -78,181 +87,111 @@ export default function App() {
     []
   );
 
-  const refreshBackend = useCallback(async () => {
-    try {
-      const [h, tt, dis, chg, msgs, att] = await Promise.all([
-        api.health(),
+  const loadWorkspaceForUser = useCallback(async (user: AuthUser) => {
+    const h = await api.health();
+    setHealth(h);
+
+    if (user.role === 'student') {
+      const [tt, ntfs, reqs] = await Promise.all([
         api.timetable(),
-        api.disruptions(),
-        api.changes(),
-        api.messages(),
-        api.attendance(),
+        api.notifications(),
+        api.requests(),
       ]);
-      setHealth(h);
       setActiveDate(tt.date);
       setTimetable(tt.entries);
       setTeachers(tt.teachers);
       setRooms(tt.rooms);
-      setDisruptions(dis);
-      setChanges(chg);
-      if (msgs.length > 0) {
-        setMessages(msgs);
-        setSelectedMessageId((prev) => prev || msgs[0].id);
-      }
-      if (att.length > 0) {
-        setAttendance(att);
-      }
+      setNotifications(ntfs);
+      setRequests(reqs);
       setLastUpdatedText(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-    } catch {
-      // Graceful fallback when running pure frontend preview without Express server
-      if (timetable.length === 0) {
-        setTimetable([
-          {
-            id: 'tt-1',
-            date: activeDate,
-            dayOfWeek: 'Tuesday',
-            startTime: '10:00',
-            endTime: '11:00',
-            classId: 'cls-sy-a',
-            className: 'SY-A',
-            subjectId: 'sub-dsa',
-            subjectName: 'DSA',
-            subjectCode: 'CE201',
-            subjectType: 'lecture',
-            requiredRoomType: 'classroom',
-            requiredEquipment: [],
-            teacherId: 'tch-patil',
-            teacherName: 'Patil',
-            teacherHonorific: 'Sir',
-            roomId: 'rm-301',
-            roomName: '301',
-            roomType: 'classroom',
-            status: 'normal',
-            originalTeacherId: null,
-            originalTeacherName: null,
-            originalRoomId: null,
-            originalRoomName: null,
-            originalStartTime: null,
-            originalEndTime: null,
-            lastDisruptionId: null,
-            changeReason: null,
-            isModified: false,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-          {
-            id: 'tt-2',
-            date: activeDate,
-            dayOfWeek: 'Tuesday',
-            startTime: '11:00',
-            endTime: '12:00',
-            classId: 'cls-sy-a',
-            className: 'SY-A',
-            subjectId: 'sub-dbms-lab',
-            subjectName: 'DBMS Lab',
-            subjectCode: 'CE202L',
-            subjectType: 'lab',
-            requiredRoomType: 'lab',
-            requiredEquipment: ['Computers', 'DBMS Software'],
-            teacherId: 'tch-kulkarni',
-            teacherName: 'Kulkarni',
-            teacherHonorific: 'Sir',
-            roomId: 'rm-lab-2',
-            roomName: 'Lab 2',
-            roomType: 'lab',
-            status: 'normal',
-            originalTeacherId: null,
-            originalTeacherName: null,
-            originalRoomId: null,
-            originalRoomName: null,
-            originalStartTime: null,
-            originalEndTime: null,
-            lastDisruptionId: null,
-            changeReason: null,
-            isModified: false,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-          {
-            id: 'tt-3',
-            date: activeDate,
-            dayOfWeek: 'Tuesday',
-            startTime: '11:00',
-            endTime: '12:00',
-            classId: 'cls-sy-b',
-            className: 'SY-B',
-            subjectId: 'sub-dsa',
-            subjectName: 'DSA',
-            subjectCode: 'CE201',
-            subjectType: 'lecture',
-            requiredRoomType: 'classroom',
-            requiredEquipment: [],
-            teacherId: 'tch-patil',
-            teacherName: 'Patil',
-            teacherHonorific: 'Sir',
-            roomId: 'rm-302',
-            roomName: '302',
-            roomType: 'classroom',
-            status: 'affected',
-            originalTeacherId: null,
-            originalTeacherName: null,
-            originalRoomId: null,
-            originalRoomName: null,
-            originalStartTime: null,
-            originalEndTime: null,
-            lastDisruptionId: null,
-            changeReason: null,
-            isModified: false,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-          {
-            id: 'tt-4',
-            date: activeDate,
-            dayOfWeek: 'Tuesday',
-            startTime: '12:00',
-            endTime: '13:00',
-            classId: 'cls-sy-b',
-            className: 'SY-B',
-            subjectId: 'sub-maths',
-            subjectName: 'Maths',
-            subjectCode: 'CE203',
-            subjectType: 'lecture',
-            requiredRoomType: 'classroom',
-            requiredEquipment: [],
-            teacherId: 'tch-joshi',
-            teacherName: 'Joshi',
-            teacherHonorific: 'Sir',
-            roomId: 'rm-302',
-            roomName: '302',
-            roomType: 'classroom',
-            status: 'normal',
-            originalTeacherId: null,
-            originalTeacherName: null,
-            originalRoomId: null,
-            originalRoomName: null,
-            originalStartTime: null,
-            originalEndTime: null,
-            lastDisruptionId: null,
-            changeReason: null,
-            isModified: false,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-        ]);
+      return;
+    }
+
+    const [tt, dis, chg, msgs, att, ntfs, reqs] = await Promise.all([
+      api.timetable(),
+      api.disruptions(),
+      api.changes(),
+      api.messages(),
+      api.attendance(),
+      api.notifications(),
+      api.requests(),
+    ]);
+    setActiveDate(tt.date);
+    setTimetable(tt.entries);
+    setTeachers(tt.teachers);
+    setRooms(tt.rooms);
+    setDisruptions(dis);
+    setChanges(chg);
+    setNotifications(ntfs);
+    setRequests(reqs);
+    if (msgs.length > 0) {
+      setMessages(msgs);
+      setSelectedMessageId((prev) => prev || msgs[0].id);
+    }
+    if (att.length > 0) {
+      setAttendance(att);
+    }
+    setLastUpdatedText(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  }, []);
+
+  const refreshBackend = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      await loadWorkspaceForUser(currentUser);
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) {
+        setAuthToken(null);
+        setCurrentUser(null);
       }
     }
-  }, [activeDate, timetable.length]);
+  }, [currentUser, loadWorkspaceForUser]);
 
+  // Verify existing saved session on boot
   useEffect(() => {
-    refreshBackend().finally(() => setLoading(false));
-  }, [refreshBackend]);
+    const token = getAuthToken();
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    api
+      .me()
+      .then(async ({ user }) => {
+        setCurrentUser(user);
+        await loadWorkspaceForUser(user);
+      })
+      .catch(() => {
+        setAuthToken(null);
+        setCurrentUser(null);
+      })
+      .finally(() => setAuthChecking(false));
+  }, [loadWorkspaceForUser]);
+
+  const handleLoginSuccess = async (user: AuthUser) => {
+    setCurrentUser(user);
+    setActivePage('dashboard');
+    try {
+      await loadWorkspaceForUser(user);
+      addToast('success', `Welcome, ${user.name}!`, `Signed in as ${user.role === 'faculty' ? 'Faculty' : 'Student'}.`);
+    } catch (err) {
+      addToast('error', 'Failed to load workspace', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore logout errors
+    }
+    setAuthToken(null);
+    setCurrentUser(null);
+    setActivePage('dashboard');
+    addToast('info', 'Signed out successfully');
+  };
 
   const pendingMessagesCount = messages.filter((m) => m.status === 'Pending').length;
+  const pendingRequestsCount = requests.filter((r) => r.status === 'Pending').length;
   const classesAffectedCount = Math.max(
     timetable.filter((t) => t.status === 'affected').length,
     messages.filter(
@@ -313,35 +252,74 @@ export default function App() {
     await refreshBackend();
   };
 
-  if (loading) {
+  if (authChecking) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] gap-2.5">
         <Loader2 className="h-6 w-6 animate-spin text-[#1868DB]" />
-        <p className="text-[13px] font-medium text-[#626F86]">Loading ClassRescue AI…</p>
+        <p className="text-[13px] font-medium text-[#626F86]">Checking session…</p>
       </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <>
+        <LoginPage onLoginSuccess={handleLoginSuccess} />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
+
+  if (currentUser.role === 'student') {
+    return (
+      <>
+        <StudentPortalPage
+          user={currentUser}
+          timetable={timetable}
+          announcements={notifications}
+          requests={requests}
+          activeDate={activeDate}
+          onRefresh={refreshBackend}
+          onLogout={handleLogout}
+          onToast={addToast}
+        />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
     );
   }
 
   return (
     <>
       <JiraLayout
+        user={currentUser}
         activePage={activePage}
         onNavigate={setActivePage}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         pendingMessagesCount={pendingMessagesCount}
+        pendingRequestsCount={pendingRequestsCount}
         lastUpdatedText={lastUpdatedText}
         onCreateDisruption={() => setActivePage('schedule')}
+        onLogout={handleLogout}
       >
         {activePage === 'dashboard' && (
           <JiraDashboardPage
             messages={messages}
             insights={INITIAL_INSIGHTS}
+            requests={requests}
             activeDate={activeDate}
             classesAffectedCount={classesAffectedCount}
             searchQuery={searchQuery}
             onNavigate={setActivePage}
             onOpenMessage={handleOpenMessage}
+            onRefresh={refreshBackend}
+            onToast={addToast}
           />
         )}
 
@@ -369,6 +347,14 @@ export default function App() {
             onPushActivity={pushActivity}
             onRefreshBackend={refreshBackend}
             onNavigate={setActivePage}
+            onToast={addToast}
+          />
+        )}
+
+        {activePage === 'requests' && (
+          <FacultyRequestsPage
+            requests={requests}
+            onRefresh={refreshBackend}
             onToast={addToast}
           />
         )}

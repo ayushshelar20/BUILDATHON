@@ -14,6 +14,7 @@ import {
   HelpCircle,
   Copy,
   Send,
+  Pencil,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type {
@@ -74,6 +75,50 @@ export function ClassSchedulePage({
 
   // Notice modal after approval
   const [notice, setNotice] = useState<StudentNotification | null>(null);
+
+  // Direct Faculty Timetable Edit Modal
+  const [editingEntry, setEditingEntry] = useState<TimetableEntry | null>(null);
+  const [editTeacherId, setEditTeacherId] = useState('');
+  const [editRoomId, setEditRoomId] = useState('');
+  const [editStartTime, setEditStartTime] = useState('');
+  const [editEndTime, setEditEndTime] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const openDirectEdit = (entry: TimetableEntry) => {
+    setEditingEntry(entry);
+    setEditTeacherId(entry.teacherId);
+    setEditRoomId(entry.roomId);
+    setEditStartTime(entry.startTime);
+    setEditEndTime(entry.endTime);
+    setEditReason('');
+  };
+
+  const handleSaveDirectEdit = async () => {
+    if (!editingEntry) return;
+    setSavingEdit(true);
+    try {
+      await api.updateTimetableEntry(editingEntry.id, {
+        teacherId: editTeacherId,
+        roomId: editRoomId,
+        startTime: editStartTime,
+        endTime: editEndTime,
+        reason: editReason.trim() || undefined,
+      });
+      await onRefreshBackend();
+      onPushActivity(
+        'Timetable edited directly',
+        `${editingEntry.className} ${editingEntry.subjectName} updated by faculty`,
+        'blue'
+      );
+      setEditingEntry(null);
+      onToast('success', 'Timetable Updated', 'Change validated and saved to database.');
+    } catch (err) {
+      onToast('error', 'Schedule update rejected', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   useEffect(() => {
     if (initialPrompt) {
@@ -306,6 +351,7 @@ export function ClassSchedulePage({
                       <th className="py-3 px-4">Faculty</th>
                       <th className="py-3 px-4">Room</th>
                       <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Edit</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#DFE1E6] text-[13.5px]">
@@ -354,6 +400,17 @@ export function ClassSchedulePage({
                           </td>
                           <td className="py-3.5 px-4 whitespace-nowrap">
                             <TimetableStatusPill status={entry.status} isAffected={isAffected} />
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openDirectEdit(entry)}
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-[#DFE1E6] bg-white hover:bg-[#F1F2F4] px-2.5 py-1 text-[11.5px] font-medium text-[#44546F] hover:text-[#172B4D] cursor-pointer"
+                              title="Edit class timing, faculty, or room"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit
+                            </button>
                           </td>
                         </tr>
                       );
@@ -887,6 +944,100 @@ export function ClassSchedulePage({
                 <Send className="h-3.5 w-3.5" />
                 Mark Sent
               </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Direct Faculty Edit Timetable Modal */}
+      <Modal
+        open={Boolean(editingEntry)}
+        onClose={() => setEditingEntry(null)}
+        title={
+          editingEntry
+            ? `Edit ${editingEntry.className} — ${editingEntry.subjectName}`
+            : 'Edit Lecture'
+        }
+        subtitle="Faculty-only edit. Teacher, class, room, and lab suitability clashes are blocked automatically."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setEditingEntry(null)}
+              className="rounded-[6px] border border-[#DFE1E6] bg-white px-3.5 py-1.5 text-xs font-medium text-[#172B4D] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveDirectEdit}
+              disabled={savingEdit}
+              className="rounded-[6px] bg-[#1868DB] hover:bg-[#0052CC] disabled:opacity-60 text-white px-4 py-1.5 text-xs font-semibold cursor-pointer"
+            >
+              {savingEdit ? 'Validating...' : 'Save Changes'}
+            </button>
+          </>
+        }
+      >
+        {editingEntry && (
+          <div className="space-y-3.5 text-[13px]">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Start Time</label>
+                <input
+                  type="time"
+                  value={editStartTime}
+                  onChange={(e) => setEditStartTime(e.target.value)}
+                  className="w-full h-9 rounded-[6px] border border-[#DFE1E6] px-2.5 tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">End Time</label>
+                <input
+                  type="time"
+                  value={editEndTime}
+                  onChange={(e) => setEditEndTime(e.target.value)}
+                  className="w-full h-9 rounded-[6px] border border-[#DFE1E6] px-2.5 tabular-nums"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Assigned Faculty</label>
+              <select
+                value={editTeacherId}
+                onChange={(e) => setEditTeacherId(e.target.value)}
+                className="w-full h-9 rounded-[6px] border border-[#DFE1E6] bg-white px-2.5"
+              >
+                {teachers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} {t.honorific}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Assigned Room / Lab</label>
+              <select
+                value={editRoomId}
+                onChange={(e) => setEditRoomId(e.target.value)}
+                className="w-full h-9 rounded-[6px] border border-[#DFE1E6] bg-white px-2.5"
+              >
+                {rooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {formatRoomLabel(r.name, r.type)} ({r.type})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Reason for Change (optional)</label>
+              <input
+                type="text"
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="e.g. Faculty substitution or room shift"
+                className="w-full h-9 rounded-[6px] border border-[#DFE1E6] px-3"
+              />
             </div>
           </div>
         )}

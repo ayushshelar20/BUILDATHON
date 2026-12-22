@@ -1,7 +1,38 @@
+export type UserRole = 'faculty' | 'student';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  department: string;
+  className: string | null;
+  rollNo: string | null;
+  avatarInitials: string;
+}
+
+export interface StudentRequest {
+  id: string;
+  studentId: string;
+  studentName: string;
+  rollNo: string;
+  className: string;
+  subject: string;
+  currentSlot: string;
+  requestedChange: string;
+  reason: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  facultyNote: string;
+  createdAt: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}
+
 export type WorkspacePageKey =
   | 'dashboard'
   | 'messages'
   | 'schedule'
+  | 'requests'
   | 'attendance'
   | 'reports'
   | 'settings';
