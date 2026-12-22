@@ -46,7 +46,7 @@ export default function App() {
 
   // Communication workspace state
   const [messages, setMessages] = useState<ClassMessage[]>(INITIAL_MESSAGES);
-  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(INITIAL_MESSAGES[0].id);
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(INITIAL_MESSAGES[0]?.id ?? null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(INITIAL_ATTENDANCE);
   const [activity, setActivity] = useState<ActivityEvent[]>(INITIAL_ACTIVITY);
   const [requests, setRequests] = useState<StudentRequest[]>([]);
@@ -126,7 +126,7 @@ export default function App() {
     setRequests(reqs);
     if (msgs.length > 0) {
       setMessages(msgs);
-      setSelectedMessageId((prev) => prev || msgs[0].id);
+      setSelectedMessageId((prev) => msgs.find((message) => message.id === prev)?.id ?? msgs[0].id);
     }
     if (att.length > 0) {
       setAttendance(att);
@@ -245,7 +245,7 @@ export default function App() {
 
   const handleResetAll = async () => {
     setMessages(INITIAL_MESSAGES);
-    setSelectedMessageId(INITIAL_MESSAGES[0].id);
+    setSelectedMessageId(INITIAL_MESSAGES[0]?.id ?? null);
     setAttendance(INITIAL_ATTENDANCE);
     setActivity(INITIAL_ACTIVITY);
     setSchedulePrompt('Patil sir is on leave after 11');
