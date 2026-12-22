@@ -31,3 +31,13 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [];
 export const INITIAL_ACTIVITY: ActivityEvent[] = [];
 
 export const INITIAL_INSIGHTS: AiInsight[] = [];
+
+export const mockWorkspace = {
+  INITIAL_MESSAGES,
+  INITIAL_ATTENDANCE,
+  INITIAL_ACTIVITY,
+  INITIAL_INSIGHTS,
+};
+
+export default mockWorkspace;
+
